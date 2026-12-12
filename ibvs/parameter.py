@@ -258,59 +258,6 @@ class IBVS_Geometry:
         return np.vstack(rows)
 
     # =========================================================
-    def interaction_matrix_delta_2d(self, x, y, delta):
-        return np.array([
-            [-delta/bline,       0,          delta * x/bline,    x*y,   -(1 + x*x),  y],
-            [       0,     -delta/bline,     delta * y/bline,  1 + y*y,    -x*y,    -x]])
-
-    # =========================================================
-    def interaction_matrix_delta_2d_pixel(self, u, v, delta):
-            x = (u - CX) / FX
-            y = (v - CY) / FY
-            Z = bline / delta
-
-            return np.array([
-                [-FX/Z, 0,      (u - CX)/Z,  (u - CX)*y,     -(FX + FX*x**2),  FX*y],
-                [0,     -FY/Z,  (v - CY)/Z,  FY + FY*y**2,   -(v - CY)*x,     -FY*x]])   
-    
-    # =========================================================
-    def interaction_matrix_delta_3d(self, x, y, delta):
-        return np.array([
-            [-delta/bline,       0,          delta * x/bline,    x*y,   -(1 + x*x),  y],
-            [     0,       -delta/bline,     delta * y/bline,  1 + y*y,    -x*y,    -x],
-            [     0,             0,          -delta / bline,     -y,         x,      0]])
-
-    # =========================================================
-    def interaction_matrix_delta_3d_pixel(self, u, v, delta):
-            x = (u - CX) / FX
-            y = (v - CY) / FY
-            Z = bline / delta
-
-            return np.array([
-                [-FX/Z, 0,      (u - CX)/Z,  (u - CX)*y,     -(FX + FX*x**2),  FX*y],
-                [0,     -FY/Z,  (v - CY)/Z,  FY + FY*y**2,   -(v - CY)*x,     -FY*x],
-                [0,     0,      -1/Z,        -y,             x,                   0]])
-
-    # =========================================================
-    def build_interaction_matrix_delta(self, state, deltas=None):
-        state = np.asarray(state, dtype=float).flatten()
-        rows = []
-
-        if self.matrix_3d:
-            for i in range(self.N):
-                idx = 3 * i
-                x, y, deltas = state[idx:idx + 3]
-                rows.append(self.interaction_matrix_delta_3d_pixel(x, y, deltas))
-        else:
-            deltas = np.asarray(deltas, dtype=float).reshape(self.N)
-            for i in range(self.N):
-                idx = 2 * i
-                x, y = state[idx:idx + 2]
-                rows.append(self.interaction_matrix_delta_2d_pixel(x, y, deltas[i]))
-
-        return np.vstack(rows)
-
-    # =========================================================
     def interaction_matrix_2d_dot(self, x, y, Z, x_dot, y_dot, Z_dot):
         Z2 = Z * Z
 
@@ -353,49 +300,3 @@ class IBVS_Geometry:
             [FX * (Z_dot / Z2), 0.0,               FX * (x_dot / Z - x * Z_dot / Z2), FX * (x_dot * y + x * y_dot), FX * (-2.0 * x * x_dot),       FX * y_dot],
             [0.0,               FY * (Z_dot / Z2), FY * (y_dot / Z - y * Z_dot / Z2), FY * (2.0 * y * y_dot),       FY * -(x_dot * y + x * y_dot), FY * -x_dot],
             [0.0,               0.0,               Z_dot / Z2,                        -y_dot,                       x_dot,                         0.0       ]])
-
-
-        
-    # =========================================================
-    def interaction_matrix_delta_2d_dot(self, x, y, delta, x_dot, y_dot, delta_dot):
-        b = bline
-
-        return np.array([
-            [-delta_dot / b,     0.0,        (delta_dot * x + delta * x_dot) / b, x_dot * y + x * y_dot,     -2.0 * x * x_dot,      y_dot],
-            [      0.0,      -delta_dot / b, (delta_dot * y + delta * y_dot) / b,    2.0 * y * y_dot,    -(x_dot * y + x * y_dot), -x_dot]])
-
-    # =========================================================
-    def interaction_matrix_delta_2d_dot_pixel(self, u, v, delta, u_dot, v_dot, delta_dot):
-        b = bline
-        
-        x = (u - CX) / FX
-        y = (v - CY) / FY
-        x_dot = u_dot / FX
-        y_dot = v_dot / FY
-
-        return np.array([
-            [FX * (-delta_dot / b), 0.0,                   FX * ((delta_dot * x + delta * x_dot) / b), FX * (x_dot * y + x * y_dot), FX * (-2.0 * x * x_dot),       FX * y_dot ],
-            [0.0,                   FY * (-delta_dot / b), FY * ((delta_dot * y + delta * y_dot) / b), FY * (2.0 * y * y_dot),       FY * -(x_dot * y + x * y_dot), FY * -x_dot]])
-    
-    # =========================================================
-    def interaction_matrix_delta_3d_dot(self, x, y, delta, x_dot, y_dot, delta_dot):
-        b = bline
-
-        return np.array([
-            [-delta_dot / b,     0.0,        (delta_dot * x + delta * x_dot) / b, x_dot * y + x * y_dot,     -2.0 * x * x_dot,      y_dot],
-            [      0.0,      -delta_dot / b, (delta_dot * y + delta * y_dot) / b,    2.0 * y * y_dot,    -(x_dot * y + x * y_dot), -x_dot],
-            [      0.0,          0.0,                -delta_dot / b,                     y_dot,                   x_dot,              0.0]])
-
-    # =========================================================
-    def interaction_matrix_delta_3d_dot_pixel(self, u, v, delta, u_dot, v_dot, delta_dot):
-        b = bline
-        
-        x = (u - CX) / FX
-        y = (v - CY) / FY
-        x_dot = u_dot / FX
-        y_dot = v_dot / FY
-
-        return np.array([
-            [FX * (-delta_dot / b), 0.0,                   FX * ((delta_dot * x + delta * x_dot) / b), FX * (x_dot * y + x * y_dot), FX * (-2.0 * x * x_dot),       FX * y_dot ],
-            [0.0,                   FY * (-delta_dot / b), FY * ((delta_dot * y + delta * y_dot) / b), FY * (2.0 * y * y_dot),       FY * -(x_dot * y + x * y_dot), FY * -x_dot],
-            [0.0,                   0.0,                   -delta_dot / b,                             y_dot,                        x_dot,                         0.0        ]])

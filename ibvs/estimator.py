@@ -4,7 +4,6 @@ from .parameter import *
 class UKF_Estimator:
     def __init__(self, shared, nx, feature_dim, N=4,
         matrix_3d=True,
-        matrix_delta=False,
         stereo_cam=None,
         use_fossen=False,
         logger=None,
@@ -13,7 +12,6 @@ class UKF_Estimator:
         self.n_dim = feature_dim
         self.N = N
         self.matrix_3d = matrix_3d
-        self.matrix_delta = matrix_delta
         self.stereo_cam = stereo_cam
         self.ukf_fossen = use_fossen
 
@@ -325,13 +323,9 @@ class UKF_Estimator:
         nu_B = np.concatenate([v_B, w_B])
         nu_C = self.T_bc_0 @ nu_B
 
-        if self.matrix_3d and self.matrix_delta:
-            L_sigma = self.geometry.build_interaction_matrix_delta(s_C)
-        elif self.matrix_3d and not self.matrix_delta:
+        if self.matrix_3d:
             L_sigma = self.geometry.build_interaction_matrix(s_C)
-        elif not self.matrix_3d and self.matrix_delta:
-            L_sigma = self.geometry.build_interaction_matrix_delta(s_C, last_distance)
-        elif not self.matrix_3d and not self.matrix_delta:
+        elif not self.matrix_3d :
             L_sigma = self.geometry.build_interaction_matrix(s_C, last_distance)
 
         tau = self.tau_hat if tau is None else tau

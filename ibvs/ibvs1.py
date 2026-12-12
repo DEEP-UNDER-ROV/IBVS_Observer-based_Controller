@@ -80,7 +80,6 @@ class IBVSRCController(Node):
             feature_dim=self.n_dim,
             N=self.N,
             matrix_3d=self.matrix_3d,
-            matrix_delta=self.matrix_delta,
             stereo_cam=self.stereo_cam,
             use_fossen=self.ukf_fossen,
             logger=self.get_logger(),)
@@ -89,8 +88,7 @@ class IBVSRCController(Node):
             shared=self.shared, 
             N=self.N,
             matrix_3d=self.matrix_3d,
-            use_dls=self.control_dls, 
-            matrix_delta=self.matrix_delta,)
+            use_dls=self.control_dls,)
 
     def stamp_to_sec(self, stamp):
         return (float(stamp.sec) + float(stamp.nanosec) * 1e-9)
@@ -98,13 +96,11 @@ class IBVSRCController(Node):
     def declare_state(self):
         # ---------------------- System Flags ----------------------
         self.declare_parameter('matrix_3d', True)
-        self.declare_parameter('matrix_delta', False)
         self.declare_parameter('control_dls', True)
         self.declare_parameter('stereo_cam', False)
         self.declare_parameter('ukf_fossen', False)
 
         self.matrix_3d    = self.get_parameter('matrix_3d').value
-        self.matrix_delta = self.get_parameter('matrix_delta').value
         self.control_dls  = self.get_parameter('control_dls').value
         self.stereo_cam   = self.get_parameter('stereo_cam').value
         self.ukf_fossen   = self.get_parameter('ukf_fossen').value
@@ -143,7 +139,6 @@ class IBVSRCController(Node):
 
         self.get_logger().info(
             f"IBVS {'3D' if self.matrix_3d else '2D'} matrix framework "
-            f"with {'delta' if self.matrix_delta else 'depth'} variable. "
             f"Control using {'DLS' if self.control_dls else 'Non-DLS'} "
             f"of {'Stereo' if self.stereo_cam else 'non-stereo'} cam "
             f"with FCU UKF using {'Fossen' if self.ukf_fossen else 'IMU'} model."
@@ -231,6 +226,10 @@ class IBVSRCController(Node):
             self.get_logger().warn(f"Invalid IMU dt: {dt:.6f} s")
             return
 
+        if dt > 0.01:
+            imu_freq = 1.0 / dt
+            self.get_logger().warn(f"IMU frequency below 100 Hz: {imu_freq:.2f} Hz (dt={dt:.6f} s)")
+            
         R_NB = self.R_NB_latest.copy()
         R_BF = T_BF[:3, :3]
 
@@ -345,12 +344,12 @@ class IBVSRCController(Node):
             msg.twist.angular.z])
 
         slam_vel_ned = np.array([
-            slam_vel_flu[0],
+             slam_vel_flu[0],
             -slam_vel_flu[1],
             -slam_vel_flu[2]])
         
         slam_rot_ned = np.array([
-            slam_rot_flu[0],
+             slam_rot_flu[0],
             -slam_rot_flu[1],
             -slam_rot_flu[2]])
 
@@ -447,9 +446,7 @@ class IBVSRCController(Node):
         e_pixel_left = []
         e_norm_left = []
         measurement_left = []
-
         depth = []
-        deltas = []
         e_pixel_img = []
 
         pts = np.array([[p.x, p.y, p.z] for p in msg.polygon.points])
@@ -460,44 +457,24 @@ class IBVSRCController(Node):
                 return None
 
             x_l, y_l = self.pixel_to_norm(u_l, v_l)
-            delta =  bline / Z
-
             depth.append(Z)
-            deltas.append(delta)
 
             ud_l, vd_l = self.desired_pts[i]
-
             xd_l, yd_l = self.pixel_to_norm(ud_l, vd_l)
-            delta_des = bline / Z_DES
-
             e_pixel_img.extend([u_l - ud_l, v_l - vd_l])
 
-            if self.matrix_3d and self.matrix_delta:
-                measurement_left.extend([u_l, v_l, delta])
-                e_pixel_left.extend([u_l - ud_l, v_l - vd_l, delta - delta_des])
-                e_norm_left.extend([x_l - xd_l, y_l - yd_l, delta - delta_des])
-
-            elif self.matrix_3d and not self.matrix_delta:
+            if self.matrix_3d:
                 measurement_left.extend([u_l, v_l, Z])
                 e_pixel_left.extend([u_l - ud_l, v_l - vd_l, Z - Z_DES])
                 e_norm_left.extend([x_l - xd_l, y_l - yd_l, Z - Z_DES])
 
-            elif not self.matrix_3d and self.matrix_delta:
+            elif not self.matrix_3d:
                 measurement_left.extend([u_l, v_l])
                 e_pixel_left.extend([u_l - ud_l, v_l - vd_l])
                 e_norm_left.extend([x_l - xd_l, y_l - yd_l])
 
-            elif not self.matrix_3d and not self.matrix_delta:
-                measurement_left.extend([u_l, v_l])
-                e_pixel_left.extend([u_l - ud_l, v_l - vd_l])
-                e_norm_left.extend([x_l - xd_l, y_l - yd_l])
-
-        if not self.matrix_delta:
-            distance = np.asarray(depth, dtype=np.float64).reshape(4, 1)
-            distance_mean = float(np.mean(depth))
-        else:
-            distance = np.asarray(deltas, dtype=np.float64).reshape(4, 1)
-            distance_mean = float(np.mean(deltas))
+        distance = np.asarray(depth, dtype=np.float64).reshape(4, 1)
+        distance_mean = float(np.mean(depth))
 
         e_pixel_left = np.asarray(e_pixel_left).reshape(-1, 1)
         e_norm_left = np.asarray(e_norm_left).reshape(-1, 1)
@@ -513,9 +490,7 @@ class IBVSRCController(Node):
         e_pixel_left = []
         e_norm_left = []
         measurement_left = []
-
         depth = []
-        deltas = []
         e_pixel_img = []
 
         pts = np.array([[p.x, p.y, p.z] for p in msg.polygon.points])
@@ -526,44 +501,24 @@ class IBVSRCController(Node):
                 return None
 
             x_l, y_l = self.pixel_to_norm(u_l, v_l)
-            delta =  bline / Z
-
             depth.append(Z)
-            deltas.append(delta)
 
             ud_l, vd_l = self.desired_pts[i]
-
             xd_l, yd_l = self.pixel_to_norm(ud_l, vd_l)
-            delta_des = bline / Z_DES
-
             e_pixel_img.extend([u_l - ud_l, v_l - vd_l])
 
-            if self.matrix_3d and self.matrix_delta:
-                measurement_left.extend([x_l, y_l, delta])
-                e_pixel_left.extend([u_l - ud_l, v_l - vd_l, delta - delta_des])
-                e_norm_left.extend([x_l - xd_l, y_l - yd_l, delta - delta_des])
-
-            elif self.matrix_3d and not self.matrix_delta:
+            if self.matrix_3d:
                 measurement_left.extend([x_l, y_l, Z])
                 e_pixel_left.extend([u_l - ud_l, v_l - vd_l, Z - Z_DES])
                 e_norm_left.extend([x_l - xd_l, y_l - yd_l, Z - Z_DES])
 
-            elif not self.matrix_3d and self.matrix_delta:
+            elif not self.matrix_3d:
                 measurement_left.extend([x_l, y_l])
                 e_pixel_left.extend([u_l - ud_l, v_l - vd_l])
                 e_norm_left.extend([x_l - xd_l, y_l - yd_l])
 
-            elif not self.matrix_3d and not self.matrix_delta:
-                measurement_left.extend([x_l, y_l])
-                e_pixel_left.extend([u_l - ud_l, v_l - vd_l])
-                e_norm_left.extend([x_l - xd_l, y_l - yd_l])
-
-        if not self.matrix_delta:
-            distance = np.asarray(depth, dtype=np.float64).reshape(4, 1)
-            distance_mean = float(np.mean(depth))
-        else:
-            distance = np.asarray(deltas, dtype=np.float64).reshape(4, 1)
-            distance_mean = float(np.mean(deltas))
+        distance = np.asarray(depth, dtype=np.float64).reshape(4, 1)
+        distance_mean = float(np.mean(depth))
 
         e_pixel_left = np.asarray(e_pixel_left).reshape(-1, 1)
         e_norm_left = np.asarray(e_norm_left).reshape(-1, 1)
@@ -608,6 +563,7 @@ class IBVSRCController(Node):
 
         return roll, pitch, yaw
 
+    # =========================================================
     def debug_quaternion(self, R_NB, accel, gyro):
         if not hasattr(self, '_debug_counter'): self._debug_counter = 0
         self._debug_counter += 1
@@ -786,7 +742,8 @@ class IBVSRCController(Node):
             # self.current_pwm[2] = 1500 + 100
             # self.current_pwm[5] = 1500 - 30
 
-# =============================================================
+
+
 def main():
     rclpy.init()
     node = IBVSRCController()

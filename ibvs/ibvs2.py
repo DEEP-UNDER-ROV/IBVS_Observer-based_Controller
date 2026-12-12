@@ -4,6 +4,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.qos import (QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy)
 import numpy as np
+import time
 
 from apriltag_msgs.msg import AprilTagDetectionArray
 from geometry_msgs.msg import PolygonStamped, TwistStamped, WrenchStamped, PointStamped
@@ -78,22 +79,20 @@ class IBVSRCController(Node):
         self.geometry = IBVS_Geometry(N=self.N, matrix_3d=self.matrix_3d,)           
 
         self.estimator = UKF_Estimator(
-            shared=self.shared,
-            nx=self.ukf_state,
-            feature_dim=self.n_dim,
-            N=self.N,
-            matrix_3d=self.matrix_3d,
-            matrix_delta=self.matrix_delta,
-            stereo_cam=self.stereo_cam,
-            use_fossen=self.ukf_fossen,
-            logger=self.get_logger(),)
+            shared      = self.shared,
+            nx          = self.ukf_state,
+            feature_dim = self.n_dim,
+            N           = self.N,
+            matrix_3d   = self.matrix_3d,
+            stereo_cam  = self.stereo_cam,
+            use_fossen  = self.ukf_fossen,
+            logger      = self.get_logger(),)
 
         self.controller = IBVS_Controller(
-            shared=self.shared, 
-            N=self.N,
-            matrix_3d=self.matrix_3d,
-            use_dls=self.control_dls, 
-            matrix_delta=self.matrix_delta,)
+            shared    = self.shared, N=self.N,
+            matrix_3d = self.matrix_3d, 
+            use_dls   = self.control_dls, 
+            use_smc   = self.use_smc,)
 
     def stamp_to_sec(self, stamp):
         return (float(stamp.sec) + float(stamp.nanosec) * 1e-9)
@@ -104,16 +103,16 @@ class IBVSRCController(Node):
     def declare_state(self):
         # ---------------------- System Flags ----------------------
         self.declare_parameter('matrix_3d', True)
-        self.declare_parameter('matrix_delta', False)
         self.declare_parameter('control_dls', True)
         self.declare_parameter('stereo_cam', False)
         self.declare_parameter('ukf_fossen', False)
+        self.declare_parameter('use_smc', False)
 
         self.matrix_3d    = self.get_parameter('matrix_3d').value
-        self.matrix_delta = self.get_parameter('matrix_delta').value
         self.control_dls  = self.get_parameter('control_dls').value
         self.stereo_cam   = self.get_parameter('stereo_cam').value
         self.ukf_fossen   = self.get_parameter('ukf_fossen').value
+        self.use_smc      = self.get_parameter('use_smc').value
 
         self.use_camera_ukf = True
         self.tag_was_initialized = False
@@ -124,6 +123,13 @@ class IBVSRCController(Node):
         self.last_ukf_time = None
         self.last_fcu_imu_time = None
         self.last_cam_imu_time = None
+
+        self.last_fcu_imu_stamp = None
+        self.last_cam_imu_stamp = None
+        self.last_fcu_imu_rx = None
+        self.last_cam_imu_rx = None
+        self.last_control_wall_time = None
+
         self.attitude_time = None
         self.q_fcu_latest = None
         self.q_fcu_latest_time = None
@@ -146,7 +152,6 @@ class IBVSRCController(Node):
 
         self.get_logger().info(
             f"IBVS {'3D' if self.matrix_3d else '2D'} matrix framework "
-            f"with {'delta' if self.matrix_delta else 'depth'} variable. "
             f"Control using {'DLS' if self.control_dls else 'Non-DLS'} "
             f"of {'Stereo' if self.stereo_cam else 'non-stereo'} cam "
             f"with FCU-CAM UKF using {'Fossen' if self.ukf_fossen else 'IMU'} model.")
@@ -190,18 +195,13 @@ class IBVSRCController(Node):
         self.control_dt = control_dt
 
         distance_mean = self.latest_distance_mean
-        tau, tau_P, tau_D, tau_L, tau_G = self.controller.compute_control_tau_classic( 
-                feature_hat=self.s_hat,
+        tau, pwm = self.controller.compute_control( 
+                feature_hat   = self.s_hat,
                 last_distance = self.shared.last_distance,
-
-                nu_B_hat=self.nu_B_hat,
-                distance=distance_mean,
-
-                e_norm=self.e_norm_left,
-                e_pixel=self.e_pixel_left,
-
-                dt=control_dt,
-                tag_lost=self.shared.tag_lost,)
+                nu_B_hat      = self.nu_B_hat,
+                e_pixel       = self.e_pixel_left,
+                dt            = control_dt,
+                tag_lost      = self.shared.tag_lost,)
 
         self.tau_ukf = np.asarray(tau, dtype=float).reshape(6,1)
         self.publish_torque(self.torque_pub, "body", self.get_clock().now().to_msg(), tau)
@@ -245,19 +245,70 @@ class IBVSRCController(Node):
         self.last_ukf_time = t_msg
         self.current_sigma_pred = sigma_pred
         return True
+    
+    # =========================================================
+    def check_sensor_frequency(self, msg, sensor_name, last_stamp, expected_hz):
+        t = self.stamp_to_sec(msg.header.stamp)
+
+        if t <= 0.0:
+            return last_stamp
+
+        if last_stamp is None:
+            return t
+        
+        dt = t - last_stamp
+        if dt <= 0.0:
+            self.get_logger().warn(f"{sensor_name}: Invalid message timestamp interval: {dt:.6f} s")
+            return t
+        
+        measured_hz = 1.0 / dt
+        if measured_hz < expected_hz:
+            self.get_logger().warn(
+                f"{sensor_name}: Sensor frequency below expected "
+                f"{expected_hz} Hz: {measured_hz:.2f} Hz "
+                f"(dt={dt:.6f} s)",
+                throttle_duration_sec=1.0)
+
+        return t
+
+
+    # =========================================================
+    def check_callback_frequency(self, sensor_name, last_rx, expected_hz):
+        now = time.monotonic()
+        if last_rx is None:
+            return now
+
+        dt = now - last_rx
+        if dt <= 0.0:
+            return now
+
+        measured_hz = 1.0 / dt
+        if measured_hz < expected_hz:
+            self.get_logger().warn(
+                f"{sensor_name}: Callback execution frequency below expected "
+                f"{expected_hz} Hz: {measured_hz:.2f} Hz "
+                f"(dt={dt:.6f} s)",
+                throttle_duration_sec=1.0)
+
+        return now
 
     # =========================================================
     def cb_camera_imu(self, msg):
         t = self.get_node_time_sec()
         if not self.shared.ukf_initialized:
             return
-        
-        # if self.last_cam_imu_time is not None:
-        #     dt = t - self.last_cam_imu_time
-        #     if dt <= 0.0 or dt > 0.1:
-        #         self.get_logger().warn(f"Invalid camera IMU dt: {dt:.6f} s")
-        #         return
-        # self.last_cam_imu_time = t
+
+        self.last_cam_imu_stamp = self.check_sensor_frequency(
+            msg, "Camera IMU",
+            self.last_cam_imu_stamp,
+            expected_hz=190.0
+        )
+
+        self.last_cam_imu_rx = self.check_callback_frequency(
+            "Camera IMU",
+            self.last_cam_imu_rx,
+            expected_hz=190.0
+        )
 
         accel_cam = np.array([msg.linear_acceleration.x, 
                               msg.linear_acceleration.y, 
@@ -285,20 +336,33 @@ class IBVSRCController(Node):
         self.publish_position(self.pos_hat_pub, "odom", msg.header.stamp, self.pN_hat)
         self.publish_twist(self.nu_B_hat_pub, "nu_B_hat", msg.header.stamp, self.vB_hat, self.wB_hat)
         self.ukf_logging(source="cam_imu", innovation=ICam_innovation, K=K_ICam, z=z_cam_imu)
-        self.cb_control(t)
+
+        control_now = time.monotonic()
+        if self.last_control_wall_time is None:
+            self.last_control_wall_time = control_now
+            return
+
+        control_dt = control_now - self.last_control_wall_time
+        self.last_control_wall_time = control_now
+        self.cb_control(control_dt)
 
     # =========================================================
     def cb_fcu_imu(self, msg):
         t = self.get_node_time_sec()
         if not self.shared.ukf_initialized:
             return       
-        
-        # if self.last_fcu_imu_time is not None:
-        #     dt = t - self.last_fcu_imu_time
-        #     if dt <= 0.0 or dt > 0.1:
-        #         self.get_logger().warn(f"Invalid FCU IMU dt: {dt:.6f} s")
-        #         return
-        # self.last_fcu_imu_time = t
+
+        self.last_fcu_imu_stamp = self.check_sensor_frequency(
+            msg, "FCU IMU",
+            self.last_fcu_imu_stamp,
+            expected_hz=90.0
+        )
+
+        self.last_fcu_imu_rx = self.check_callback_frequency(
+            "FCU IMU",
+            self.last_fcu_imu_rx,
+            expected_hz=90.0
+        )
 
         accel_fcu = np.array([msg.linear_acceleration.x, 
                               msg.linear_acceleration.y, 
@@ -444,12 +508,12 @@ class IBVSRCController(Node):
             msg.twist.angular.z])
 
         slam_vel_ned = np.array([
-            slam_vel_flu[0],
+             slam_vel_flu[0],
             -slam_vel_flu[1],
             -slam_vel_flu[2]])
         
         slam_rot_ned = np.array([
-            slam_rot_flu[0],
+             slam_rot_flu[0],
             -slam_rot_flu[1],
             -slam_rot_flu[2]])
 
@@ -547,9 +611,7 @@ class IBVSRCController(Node):
         e_pixel_left = []
         e_norm_left = []
         measurement_left = []
-
         depth = []
-        deltas = []
         e_pixel_img = []
 
         pts = np.array([[p.x, p.y, p.z] for p in msg.polygon.points])
@@ -560,44 +622,24 @@ class IBVSRCController(Node):
                 return None
 
             x_l, y_l = self.pixel_to_norm(u_l, v_l)
-            delta =  bline / Z
-
             depth.append(Z)
-            deltas.append(delta)
 
             ud_l, vd_l = self.desired_pts[i]
-
             xd_l, yd_l = self.pixel_to_norm(ud_l, vd_l)
-            delta_des = bline / Z_DES
-
             e_pixel_img.extend([u_l - ud_l, v_l - vd_l])
 
-            if self.matrix_3d and self.matrix_delta:
-                measurement_left.extend([u_l, v_l, delta])
-                e_pixel_left.extend([u_l - ud_l, v_l - vd_l, delta - delta_des])
-                e_norm_left.extend([x_l - xd_l, y_l - yd_l, delta - delta_des])
-
-            elif self.matrix_3d and not self.matrix_delta:
+            if self.matrix_3d:
                 measurement_left.extend([u_l, v_l, Z])
                 e_pixel_left.extend([u_l - ud_l, v_l - vd_l, Z - Z_DES])
                 e_norm_left.extend([x_l - xd_l, y_l - yd_l, Z - Z_DES])
 
-            elif not self.matrix_3d and self.matrix_delta:
+            elif not self.matrix_3d:
                 measurement_left.extend([u_l, v_l])
                 e_pixel_left.extend([u_l - ud_l, v_l - vd_l])
                 e_norm_left.extend([x_l - xd_l, y_l - yd_l])
 
-            elif not self.matrix_3d and not self.matrix_delta:
-                measurement_left.extend([u_l, v_l])
-                e_pixel_left.extend([u_l - ud_l, v_l - vd_l])
-                e_norm_left.extend([x_l - xd_l, y_l - yd_l])
-
-        if not self.matrix_delta:
-            distance = np.asarray(depth, dtype=np.float64).reshape(4, 1)
-            distance_mean = float(np.mean(depth))
-        else:
-            distance = np.asarray(deltas, dtype=np.float64).reshape(4, 1)
-            distance_mean = float(np.mean(deltas))
+        distance = np.asarray(depth, dtype=np.float64).reshape(4, 1)
+        distance_mean = float(np.mean(depth))
 
         e_pixel_left = np.asarray(e_pixel_left).reshape(-1, 1)
         e_norm_left = np.asarray(e_norm_left).reshape(-1, 1)
