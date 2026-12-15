@@ -105,14 +105,16 @@ class IBVSRCController(Node):
         self.declare_parameter('matrix_3d', True)
         self.declare_parameter('control_dls', True)
         self.declare_parameter('stereo_cam', False)
-        self.declare_parameter('ukf_fossen', False)
+        self.declare_parameter('use_fossen', False)
         self.declare_parameter('use_smc', False)
+        self.declare_parameter('use_logging', False)
 
         self.matrix_3d    = self.get_parameter('matrix_3d').value
         self.control_dls  = self.get_parameter('control_dls').value
         self.stereo_cam   = self.get_parameter('stereo_cam').value
-        self.ukf_fossen   = self.get_parameter('ukf_fossen').value
+        self.ukf_fossen   = self.get_parameter('use_fossen').value
         self.use_smc      = self.get_parameter('use_smc').value
+        self.use_logging  = self.get_parameter('use_logging').value
 
         self.use_camera_ukf = True
         self.tag_was_initialized = False
@@ -152,7 +154,8 @@ class IBVSRCController(Node):
 
         self.get_logger().info(
             f"IBVS {'3D' if self.matrix_3d else '2D'} matrix framework "
-            f"Control using {'DLS' if self.control_dls else 'Non-DLS'} "
+            f"Control using {'SMC' if self.use_smc else 'PD'}"
+            f" with {'DLS' if self.control_dls else 'Non-DLS'} "
             f"of {'Stereo' if self.stereo_cam else 'non-stereo'} cam "
             f"with FCU-CAM UKF using {'Fossen' if self.ukf_fossen else 'IMU'} model.")
 
@@ -335,7 +338,8 @@ class IBVSRCController(Node):
         self.update_estimator()
         self.publish_position(self.pos_hat_pub, "odom", msg.header.stamp, self.pN_hat)
         self.publish_twist(self.nu_B_hat_pub, "nu_B_hat", msg.header.stamp, self.vB_hat, self.wB_hat)
-        self.ukf_logging(source="cam_imu", innovation=ICam_innovation, K=K_ICam, z=z_cam_imu)
+        if self.use_logging:
+            self.ukf_logging(source="cam_imu", innovation=ICam_innovation, K=K_ICam, z=z_cam_imu)
 
         control_now = time.monotonic()
         if self.last_control_wall_time is None:
@@ -387,7 +391,8 @@ class IBVSRCController(Node):
         self.estimator.ukf_x, self.estimator.ukf_P, fcu_innovation, S_fcu, K_fcu, _ = self.estimator.ukf_update_imu_fcu(self.estimator.ukf_x, self.estimator.ukf_P, sigma_fcu, z_fcu_imu)
 
         self.update_estimator()
-        self.ukf_logging(source="fcu_imu", innovation=fcu_innovation, K=K_fcu, z=z_fcu_imu)
+        if self.use_logging:
+            self.ukf_logging(source="fcu_imu", innovation=fcu_innovation, K=K_fcu, z=z_fcu_imu)
 
     # =========================================================
     def cb_fcu_att(self, msg):
@@ -425,7 +430,8 @@ class IBVSRCController(Node):
         sigma_q = self.current_sigma_pred        
         self.estimator.ukf_x, self.estimator.ukf_P, q_innov, S_q, K_q, _ = self.estimator.ukf_update_attitude_fcu(self.estimator.ukf_x, self.estimator.ukf_P, sigma_q, q_NB)
         self.update_estimator()
-        self.ukf_logging(source="fcu_q", innovation=q_innov, K=K_q, z=self.q_fcu_latest)
+        if self.use_logging:
+            self.ukf_logging(source="fcu_q", innovation=q_innov, K=K_q, z=self.q_fcu_latest)
 
     # =========================================================
     def cb_corners(self, msg):
@@ -484,7 +490,8 @@ class IBVSRCController(Node):
         self.estimator.ukf_x, self.estimator.ukf_P, cam_innovation, S_cam, K_cam, z_cam_mean = self.estimator.ukf_update_camera(self.estimator.ukf_x, self.estimator.ukf_P, sigma_camera, z_cam)
 
         self.update_estimator()
-        self.ukf_logging(source="camera", innovation=cam_innovation, K=K_cam, z=z_cam)
+        if self.use_logging:
+            self.ukf_logging(source="camera", innovation=cam_innovation, K=K_cam, z=z_cam)
 
         self.latest_distance_mean = distance_mean
         self.e_norm_left = e_norm_left.copy()
