@@ -4,7 +4,7 @@
       rc_override: /mavros/rc/override
       state: /mavros/state
       imu: /mavros/imu/data
-      vfr_hud: /mavros/vfr_hud
+      velocity_body: /mavros/local_position/velocity_body
     rc:
       neutral: 1500
       channel:
@@ -24,6 +24,8 @@
       required_mode: MANUAL
       min_snr: 3.0
       rate: 25.0
+      # velocity needs EKF velocity (sim, GPS or DVL); use accel on the real ROV without one
+      linear_signal: velocity
     output:
       dir: ~/.ros
       file: rc_axis_sign.yaml

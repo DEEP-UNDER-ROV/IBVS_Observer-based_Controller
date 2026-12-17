@@ -4,20 +4,19 @@ from datetime import datetime
 import numpy as np
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from mavros_msgs.msg import OverrideRCIn, State, VfrHud
+from geometry_msgs.msg import TwistStamped
+from mavros_msgs.msg import OverrideRCIn, State
 from sensor_msgs.msg import Imu
 
 
 AXES = ["surge", "sway", "heave", "roll", "pitch", "yaw"]
 
-# NED quantity used to judge each axis
-SIGNAL_OF_AXIS = {
-    "surge": "accel_x",
-    "sway": "accel_y",
-    "heave": "depth",
-    "roll": "gyro_x",
-    "pitch": "gyro_y",
-    "yaw": "gyro_z",
+# NED body quantity used to judge each axis
+SIGNALS = {
+    "velocity": {"surge": "vel_x", "sway": "vel_y", "heave": "vel_z",
+                 "roll": "gyro_x", "pitch": "gyro_y", "yaw": "gyro_z"},
+    "accel": {"surge": "accel_x", "sway": "accel_y", "heave": "accel_z",
+              "roll": "gyro_x", "pitch": "gyro_y", "yaw": "gyro_z"},
 }
 
 DEFAULT_CHANNEL = {"surge": 5, "sway": 6, "heave": 3, "roll": 2, "pitch": 1, "yaw": 4}
@@ -32,7 +31,7 @@ class RcSignTest(Node):
         self.declare_parameter("topics.rc_override", "/mavros/rc/override")
         self.declare_parameter("topics.state", "/mavros/state")
         self.declare_parameter("topics.imu", "/mavros/imu/data")
-        self.declare_parameter("topics.vfr_hud", "/mavros/vfr_hud")
+        self.declare_parameter("topics.velocity_body", "/mavros/local_position/velocity_body")
 
         for axis in AXES:
             self.declare_parameter(f"rc.channel.{axis}", DEFAULT_CHANNEL[axis])
@@ -47,6 +46,7 @@ class RcSignTest(Node):
         self.declare_parameter("test.required_mode", "MANUAL")
         self.declare_parameter("test.min_snr", 3.0)
         self.declare_parameter("test.rate", 25.0)
+        self.declare_parameter("test.linear_signal", "velocity")
 
         self.declare_parameter("output.dir", "~/.ros")
         self.declare_parameter("output.file", "rc_axis_sign.yaml")
@@ -62,6 +62,10 @@ class RcSignTest(Node):
         self.required_mode = self.get_parameter("test.required_mode").value
         self.min_snr = self.get_parameter("test.min_snr").value
         rate = self.get_parameter("test.rate").value
+        linear_signal = self.get_parameter("test.linear_signal").value
+        if linear_signal not in SIGNALS:
+            raise ValueError(f"test.linear_signal must be one of {list(SIGNALS)}")
+        self.signal_of_axis = SIGNALS[linear_signal]
 
         for axis in self.axes:
             if axis not in AXES:
@@ -74,11 +78,13 @@ class RcSignTest(Node):
         self.create_subscription(
             Imu, self.get_parameter("topics.imu").value, self.cb_imu, qos_profile_sensor_data)
         self.create_subscription(
-            VfrHud, self.get_parameter("topics.vfr_hud").value, self.cb_vfr_hud, qos_profile_sensor_data)
+            TwistStamped, self.get_parameter("topics.velocity_body").value, self.cb_velocity,
+            qos_profile_sensor_data)
 
         self.armed = False
         self.mode = ""
-        self.latest = {"accel_x": None, "accel_y": None, "depth": None,
+        self.latest = {"accel_x": None, "accel_y": None, "accel_z": None,
+                       "vel_x": None, "vel_y": None, "vel_z": None,
                        "gyro_x": None, "gyro_y": None, "gyro_z": None}
         self.samples = []
 
@@ -117,22 +123,29 @@ class RcSignTest(Node):
         # ROS imu is FLU, the controller works in NED body
         self.latest["accel_x"] = msg.linear_acceleration.x
         self.latest["accel_y"] = -msg.linear_acceleration.y
+        self.latest["accel_z"] = -msg.linear_acceleration.z
         self.latest["gyro_x"] = msg.angular_velocity.x
         self.latest["gyro_y"] = -msg.angular_velocity.y
         self.latest["gyro_z"] = -msg.angular_velocity.z
 
-    def cb_vfr_hud(self, msg):
-        self.latest["depth"] = -msg.altitude
+    def cb_velocity(self, msg):
+        # velocity_body is FLU as well
+        self.latest["vel_x"] = msg.twist.linear.x
+        self.latest["vel_y"] = -msg.twist.linear.y
+        self.latest["vel_z"] = -msg.twist.linear.z
 
     def sensors_ready(self):
-        return all(value is not None for value in self.latest.values())
+        needed = set(self.signal_of_axis[axis] for axis in self.axes)
+        return all(self.latest[name] is not None for name in needed)
 
     def tick(self):
         if self.finished:
             return
 
         if not self.sensors_ready():
-            self.get_logger().info("Waiting for IMU and VfrHud ...", throttle_duration_sec=2.0)
+            missing = [name for name in set(self.signal_of_axis[axis] for axis in self.axes)
+                       if self.latest[name] is None]
+            self.get_logger().info(f"Waiting for {missing} ...", throttle_duration_sec=2.0)
             return
 
         vehicle_ok = self.armed and self.mode == self.required_mode
@@ -179,7 +192,7 @@ class RcSignTest(Node):
     def finish_step(self, step):
         if step["axis"] is None:
             return
-        signal = SIGNAL_OF_AXIS[step["axis"]]
+        signal = self.signal_of_axis[step["axis"]]
         values = np.array([sample[signal] for _, sample in self.samples], dtype=float)
         if len(values) == 0:
             return
@@ -188,16 +201,12 @@ class RcSignTest(Node):
             tail = values[len(values) // 2:]
             self.baseline_mean = float(np.mean(tail))
             self.baseline_std = float(np.std(tail))
-            self.baseline_last = float(values[-1])
         elif step["role"] == "pulse":
             self.pulse_values = values
             self.pulse_direction = step["direction"]
         elif step["role"] == "settle":
             values = np.concatenate([self.pulse_values, values])
-            if signal == "depth":
-                response = float(values[-1] - self.baseline_last)
-            else:
-                response = float(np.mean(values) - self.baseline_mean)
+            response = float(np.mean(values) - self.baseline_mean)
             self.results[step["axis"]].append(
                 {"direction": self.pulse_direction, "response": response, "noise": self.baseline_std})
 
@@ -263,7 +272,7 @@ class RcSignTest(Node):
             s = summary[axis]
             flag = "" if s["trusted"] else "  WEAK, repeat this axis"
             lines.append(
-                f"# {axis:8s} {SIGNAL_OF_AXIS[axis]:9s} {s['plus']:+.4f}    {s['minus']:+.4f}    "
+                f"# {axis:8s} {self.signal_of_axis[axis]:9s} {s['plus']:+.4f}    {s['minus']:+.4f}    "
                 f"{s['difference']:+.4f}    {s['snr']:6.1f}  {s['sign']:+d}{flag}")
 
         untested = [axis for axis in AXES if axis not in summary]
