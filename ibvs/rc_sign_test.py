@@ -4,7 +4,7 @@ from datetime import datetime
 import numpy as np
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from mavros_msgs.msg import OverrideRCIn, State, VFR_HUD
+from mavros_msgs.msg import OverrideRCIn, State, VfrHud
 from sensor_msgs.msg import Imu
 
 
@@ -74,7 +74,7 @@ class RcSignTest(Node):
         self.create_subscription(
             Imu, self.get_parameter("topics.imu").value, self.cb_imu, qos_profile_sensor_data)
         self.create_subscription(
-            VFR_HUD, self.get_parameter("topics.vfr_hud").value, self.cb_vfr_hud, qos_profile_sensor_data)
+            VfrHud, self.get_parameter("topics.vfr_hud").value, self.cb_vfr_hud, qos_profile_sensor_data)
 
         self.armed = False
         self.mode = ""
@@ -132,7 +132,7 @@ class RcSignTest(Node):
             return
 
         if not self.sensors_ready():
-            self.get_logger().info("Waiting for IMU and VFR_HUD ...", throttle_duration_sec=2.0)
+            self.get_logger().info("Waiting for IMU and VfrHud ...", throttle_duration_sec=2.0)
             return
 
         vehicle_ok = self.armed and self.mode == self.required_mode
