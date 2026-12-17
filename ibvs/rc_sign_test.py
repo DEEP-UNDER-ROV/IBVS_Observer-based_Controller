@@ -21,6 +21,16 @@ SIGNALS = {
 
 DEFAULT_CHANNEL = {"surge": 5, "sway": 6, "heave": 3, "roll": 2, "pitch": 1, "yaw": 4}
 
+GRAVITY = 9.80665
+
+
+def quaternion_to_rotation(x, y, z, w):
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
 EXPECTED_SIGN = {"surge": 1, "sway": 1, "heave": -1, "roll": 1, "pitch": 1, "yaw": 1}
 
 
@@ -120,10 +130,20 @@ class RcSignTest(Node):
         self.mode = msg.mode
 
     def cb_imu(self, msg):
+        # The accelerometer also sees gravity, and a thruster pulse tilts the ROV,
+        # so remove gravity using the attitude before judging linear motion.
+        q = msg.orientation
+        R_world_body = quaternion_to_rotation(q.x, q.y, q.z, q.w)
+        gravity_body = R_world_body.T @ np.array([0.0, 0.0, -GRAVITY])
+        specific_force = np.array([msg.linear_acceleration.x,
+                                   msg.linear_acceleration.y,
+                                   msg.linear_acceleration.z])
+        accel = specific_force + gravity_body
+
         # ROS imu is FLU, the controller works in NED body
-        self.latest["accel_x"] = msg.linear_acceleration.x
-        self.latest["accel_y"] = -msg.linear_acceleration.y
-        self.latest["accel_z"] = -msg.linear_acceleration.z
+        self.latest["accel_x"] = accel[0]
+        self.latest["accel_y"] = -accel[1]
+        self.latest["accel_z"] = -accel[2]
         self.latest["gyro_x"] = msg.angular_velocity.x
         self.latest["gyro_y"] = -msg.angular_velocity.y
         self.latest["gyro_z"] = -msg.angular_velocity.z
@@ -205,7 +225,11 @@ class RcSignTest(Node):
             self.pulse_values = values
             self.pulse_direction = step["direction"]
         elif step["role"] == "settle":
-            values = np.concatenate([self.pulse_values, values])
+            if signal.startswith("accel"):
+                # drag decelerates the ROV after the pulse, so only the pulse itself counts
+                values = self.pulse_values
+            else:
+                values = np.concatenate([self.pulse_values, values])
             response = float(np.mean(values) - self.baseline_mean)
             self.results[step["axis"]].append(
                 {"direction": self.pulse_direction, "response": response, "noise": self.baseline_std})
