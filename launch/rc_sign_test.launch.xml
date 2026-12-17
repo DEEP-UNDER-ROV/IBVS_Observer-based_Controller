@@ -1,0 +1,10 @@
+<launch>
+  <arg name="use_sim" default="false"/>
+  <arg name="param_dir" default="$(find-pkg-share ibvs)/config"/>
+  <arg name="rc_sign_test_file" default="rc_sign_test.yaml"/>
+
+  <node pkg="ibvs" exec="rc_sign_test" name="rc_sign_test" output="screen">
+    <param from="$(var param_dir)/$(var rc_sign_test_file)"/>
+    <param name="use_sim_time" value="$(var use_sim)"/>
+  </node>
+</launch>

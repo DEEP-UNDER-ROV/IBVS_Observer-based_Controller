@@ -1,0 +1,29 @@
+/**:
+  ros__parameters:
+    topics:
+      rc_override: /mavros/rc/override
+      state: /mavros/state
+      imu: /mavros/imu/data
+      vfr_hud: /mavros/vfr_hud
+    rc:
+      neutral: 1500
+      channel:
+        pitch: 1
+        roll: 2
+        heave: 3
+        yaw: 4
+        surge: 5
+        sway: 6
+    test:
+      axes: [surge, sway, heave, roll, pitch, yaw]
+      pwm_offset: 100
+      pulse_duration: 1.0
+      settle_duration: 0.5
+      rest_duration: 3.0
+      repeats: 2
+      required_mode: MANUAL
+      min_snr: 3.0
+      rate: 25.0
+    output:
+      dir: ~/.ros
+      file: rc_axis_sign.yaml

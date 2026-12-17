@@ -16,9 +16,18 @@ class IBVS_Controller:
                 # Camera PID Sway - Heave - Surge - Pitch - Yaw - Roll
 
                   # Tau PID Surge - Sway - Heave - Roll - Pitch - Yaw
-        self.Kp = np.diag([5.0, 1.0, -3.0, 5.0, -5.0, 5.0]) 
-        self.Kd = np.diag([0.5, 0.1, -0.3, 2.0, -0.5, 0.5]) # --> 10% from Kp
-        self.Ki = np.diag([0.1, 0.1, -0.1, 0.1, -0.1, 0.1])
+        # Gains stay positive; actuator direction lives in axis_sign
+        self.Kp = np.diag([5.0, 1.0, 3.0, 5.0, 5.0, 5.0])
+        self.Kd = np.diag([0.5, 0.1, 0.3, 2.0, 0.5, 0.5])
+        self.Ki = np.diag([0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
+
+        # +1 when a PWM above neutral moves the ROV along the +NED body axis
+        self.axis_sign = np.array([1, 1, -1, 1, 1, 1], dtype=float)
+        self.pwm_per_newton = 15.0
+        self.pwm_neutral = 1500
+        self.pwm_min = 1100
+        self.pwm_max = 1900
+        self.heave_bias = 20
 
         self.kz = 0.5
         self.kw = 0.5
@@ -374,19 +383,41 @@ class IBVS_Controller:
             tau[3:] *= MAX_MOMEN / moment
 
     # =========================================================
-    def force_to_pwm(self, F, bias=0):
-        return int(np.clip(1500 + F * 15 + bias, 1100, 1900))
+    def set_gains(self, kp, kd, ki):
+        if min(kp) < 0 or min(kd) < 0 or min(ki) < 0:
+            raise ValueError("Gains must be positive, put actuator direction in rc.axis_sign")
+        self.Kp = np.diag(np.asarray(kp, dtype=float))
+        self.Kd = np.diag(np.asarray(kd, dtype=float))
+        self.Ki = np.diag(np.asarray(ki, dtype=float))
 
     # =========================================================
-    def compute_force_pwm(self, tau, heave_bias=20):
+    def set_rc_mapping(self, axis_sign, pwm_per_newton, pwm_neutral, pwm_min, pwm_max, heave_bias):
+        axis_sign = np.asarray(axis_sign, dtype=float).reshape(6)
+        if not np.all(np.abs(axis_sign) == 1):
+            raise ValueError("rc.axis_sign entries must be +1 or -1")
+        self.axis_sign = axis_sign
+        self.pwm_per_newton = float(pwm_per_newton)
+        self.pwm_neutral = int(pwm_neutral)
+        self.pwm_min = int(pwm_min)
+        self.pwm_max = int(pwm_max)
+        self.heave_bias = int(heave_bias)
+
+    # =========================================================
+    def force_to_pwm(self, F, sign=1.0, bias=0):
+        pwm = self.pwm_neutral + sign * F * self.pwm_per_newton + bias
+        return int(np.clip(pwm, self.pwm_min, self.pwm_max))
+
+    # =========================================================
+    def compute_force_pwm(self, tau):
         tau = np.asarray(tau, dtype=float).reshape(6)
-        pwm = [1500] * 18
-        pwm[4] = self.force_to_pwm(tau[0])
-        pwm[5] = self.force_to_pwm(tau[1])
-        pwm[2] = self.force_to_pwm(tau[2], heave_bias)
-        pwm[1] = self.force_to_pwm(tau[3])
-        pwm[0] = self.force_to_pwm(tau[4])
-        pwm[3] = self.force_to_pwm(tau[5])
+        s = self.axis_sign
+        pwm = [self.pwm_neutral] * 18
+        pwm[4] = self.force_to_pwm(tau[0], s[0])
+        pwm[5] = self.force_to_pwm(tau[1], s[1])
+        pwm[2] = self.force_to_pwm(tau[2], s[2], self.heave_bias)
+        pwm[1] = self.force_to_pwm(tau[3], s[3])
+        pwm[0] = self.force_to_pwm(tau[4], s[4])
+        pwm[3] = self.force_to_pwm(tau[5], s[5])
         return pwm
 
     # =========================================================

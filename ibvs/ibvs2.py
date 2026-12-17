@@ -95,6 +95,8 @@ class IBVSRCController(Node):
             use_dls=self.control_dls, 
             matrix_delta=self.matrix_delta,)
 
+        self.load_control_parameters()
+
     def stamp_to_sec(self, stamp):
         return (float(stamp.sec) + float(stamp.nanosec) * 1e-9)
 
@@ -150,6 +152,36 @@ class IBVSRCController(Node):
             f"Control using {'DLS' if self.control_dls else 'Non-DLS'} "
             f"of {'Stereo' if self.stereo_cam else 'non-stereo'} cam "
             f"with FCU-CAM UKF using {'Fossen' if self.ukf_fossen else 'IMU'} model.")
+
+    # =========================================================
+    def load_control_parameters(self):
+        self.declare_parameter('control.kp', [5.0, 1.0, 3.0, 5.0, 5.0, 5.0])
+        self.declare_parameter('control.kd', [0.5, 0.1, 0.3, 2.0, 0.5, 0.5])
+        self.declare_parameter('control.ki', [0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
+
+        self.declare_parameter('rc.axis_sign', [1, 1, -1, 1, 1, 1])
+        self.declare_parameter('rc.pwm_per_newton', 15.0)
+        self.declare_parameter('rc.pwm_neutral', 1500)
+        self.declare_parameter('rc.pwm_min', 1100)
+        self.declare_parameter('rc.pwm_max', 1900)
+        self.declare_parameter('rc.heave_bias', 20)
+
+        self.controller.set_gains(
+            self.get_parameter('control.kp').value,
+            self.get_parameter('control.kd').value,
+            self.get_parameter('control.ki').value)
+
+        self.controller.set_rc_mapping(
+            axis_sign=self.get_parameter('rc.axis_sign').value,
+            pwm_per_newton=self.get_parameter('rc.pwm_per_newton').value,
+            pwm_neutral=self.get_parameter('rc.pwm_neutral').value,
+            pwm_min=self.get_parameter('rc.pwm_min').value,
+            pwm_max=self.get_parameter('rc.pwm_max').value,
+            heave_bias=self.get_parameter('rc.heave_bias').value)
+
+        self.get_logger().info(
+            f"Gains Kp={np.diag(self.controller.Kp).tolist()} Kd={np.diag(self.controller.Kd).tolist()}, "
+            f"rc.axis_sign [surge sway heave roll pitch yaw] = {self.controller.axis_sign.astype(int).tolist()}")
 
     # =========================================================
     def reset_state(self):

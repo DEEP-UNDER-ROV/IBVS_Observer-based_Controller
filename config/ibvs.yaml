@@ -1,0 +1,15 @@
+/**:
+  ros__parameters:
+    control:
+      # surge, sway, heave, roll, pitch, yaw (NED body). Keep all positive.
+      kp: [5.0, 1.0, 3.0, 5.0, 5.0, 5.0]
+      kd: [0.5, 0.1, 0.3, 2.0, 0.5, 0.5]
+      ki: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+    rc:
+      # +1 when PWM above neutral moves the ROV along +NED; measure with rc_sign_test
+      axis_sign: [1, 1, -1, 1, 1, 1]
+      pwm_per_newton: 15.0
+      pwm_neutral: 1500
+      pwm_min: 1100
+      pwm_max: 1900
+      heave_bias: 20
