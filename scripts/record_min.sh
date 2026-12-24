@@ -18,7 +18,7 @@ ros2 bag record \
     /detection2 \
     /mavros/imu/data \
     /mavros/imu/data_raw \
-    /camera/camera/accel/sample \
-    /camera/camera/gyro/sample \
-    /camera/camera/imu \
+    /camera/accel/sample \
+    /camera/gyro/sample \
+    /camera/imu \
     /corrected/left/image_raw/compressed

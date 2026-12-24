@@ -24,8 +24,8 @@ ros2 bag record \
     /ibvs/torque \
     /mavros/imu/data \
     /mavros/imu/data_raw \
-    /camera/camera/accel/sample \
-    /camera/camera/gyro/sample \
-    /camera/camera/imu \
+    /camera/accel/sample \
+    /camera/gyro/sample \
+    /camera/imu \
     /mavros/rc/override \
     /camera/overlay/image_raw/compressed

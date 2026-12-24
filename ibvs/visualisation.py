@@ -19,7 +19,7 @@ class VideoStreamer(Node):
     def __init__(self):
         super().__init__("Video_Streamer")
         self.declare_parameter("mode", "auto")
-        self.declare_parameter("image_topic", "/camera/camera/color/image_raw")
+        self.declare_parameter("image_topic", "/camera/color/image_raw")
 
         self.mode = self.get_parameter("mode").value
         self.image_topic = self.get_parameter("image_topic").value
