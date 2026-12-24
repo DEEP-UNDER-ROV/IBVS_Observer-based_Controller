@@ -13,19 +13,19 @@ ros2 bag record \
     -o "${BAG_NAME}" \
     --max-cache-size 100000000 \
     --include-hidden-topics \
-    /apriltag/corners \
-    /detection1 \
-    /detection2 \
-    /ibvs/error/px \
-    /ibvs/error/no \
-    /ibvs/ukf/data \
-    /ibvs/nu_B_hat \
-    /ibvs/pos_hat \
-    /ibvs/torque \
+    /rov_perception/apriltag/corners \
+    /rov_perception/detection1 \
+    /rov_perception/detection2 \
+    /rov_control/ibvs/error/px \
+    /rov_control/ibvs/error/no \
+    /rov_control/ibvs/ukf/data \
+    /rov_control/ibvs/nu_B_hat \
+    /rov_control/ibvs/pos_hat \
+    /rov_control/ibvs/torque \
     /mavros/imu/data \
     /mavros/imu/data_raw \
-    /camera/accel/sample \
-    /camera/gyro/sample \
-    /camera/imu \
+    /rov_perception/camera/accel/sample \
+    /rov_perception/camera/gyro/sample \
+    /rov_perception/camera/imu \
     /mavros/rc/override \
-    /camera/overlay/image_raw/compressed
+    /rov_control/camera/overlay/image_raw/compressed

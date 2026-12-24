@@ -18,13 +18,13 @@ def generate_launch_description():
             '-s', 'mcap',
             '-o', bag_output_path,
             '--max-cache-size', '100000000',
-            '/apriltag/corners',
-            '/detection1',
-            '/detection2',
+            '/rov_perception/apriltag/corners',
+            '/rov_perception/detection1',
+            '/rov_perception/detection2',
             '/mavros/imu/data',
             '/mavros/imu/data_raw',
-            '/camera/imu',
-            '/corrected/left/image_raw/compressed',
+            '/rov_perception/camera/imu',
+            '/rov_perception/corrected/left/image_raw/compressed',
         ], output='screen'
     )
 

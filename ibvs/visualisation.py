@@ -19,7 +19,7 @@ class VideoStreamer(Node):
     def __init__(self):
         super().__init__("Video_Streamer")
         self.declare_parameter("mode", "auto")
-        self.declare_parameter("image_topic", "/camera/color/image_raw")
+        self.declare_parameter("image_topic", "/rov_perception/camera/color/image_raw")
 
         self.mode = self.get_parameter("mode").value
         self.image_topic = self.get_parameter("image_topic").value
@@ -41,8 +41,8 @@ class VideoStreamer(Node):
 
         # ---------------- Publishers ----------------
         # overlay image publishers (overlay -> ROS + compressed for QGC)
-        self.overlay_pub = self.create_publisher(Image, "/camera/overlay/image_raw", 10)
-        self.comp_pub    = self.create_publisher(CompressedImage, "/camera/overlay/image_raw/compressed", 10)
+        self.overlay_pub = self.create_publisher(Image, "/rov_control/camera/overlay/image_raw", 10)
+        self.comp_pub    = self.create_publisher(CompressedImage, "/rov_control/camera/overlay/image_raw/compressed", 10)
 
         self.video_writer = None
 
@@ -58,14 +58,14 @@ class VideoStreamer(Node):
     # =========================================================
     def auto_detect_mode(self):
         topics = dict(self.get_topic_names_and_types())
-        detection_exists = "/detection1" in topics
+        detection_exists = "/rov_perception/detection1" in topics
 
         if detection_exists:
-            self.get_logger().info("Detected /detection1 -> switching to OVERLAY mode")
+            self.get_logger().info("Detected /rov_perception/detection1 -> switching to OVERLAY mode")
             self.configure_mode("overlay")
 
         else:
-            self.get_logger().info("No /detection1 detected -> switching to CLEAN mode")
+            self.get_logger().info("No /rov_perception/detection1 detected -> switching to CLEAN mode")
             self.configure_mode("clean")
 
         self.destroy_timer(self.auto_timer)
@@ -116,17 +116,17 @@ class VideoStreamer(Node):
         qos.reliability = ReliabilityPolicy.BEST_EFFORT
 
         # ---------------- Subscriptions ----------------
-        self.create_subscription(AprilTagDetectionArray, "/detection1", self.cb_detection, 10)
+        self.create_subscription(AprilTagDetectionArray, "/rov_perception/detection1", self.cb_detection, 10)
         self.create_subscription(OverrideRCIn, "/mavros/rc/override", self.cb_rc, 10)
-        self.create_subscription(TwistStamped, "/ibvs/nu_B_hat", self.cb_vel_hat, 10)
-        self.create_subscription(Float32MultiArray, "/ibvs/error/px", self.cb_err, 10)
+        self.create_subscription(TwistStamped, "/rov_control/ibvs/nu_B_hat", self.cb_vel_hat, 10)
+        self.create_subscription(Float32MultiArray, "/rov_control/ibvs/error/px", self.cb_err, 10)
 
-        self.create_subscription(PolygonStamped,"/apriltag/corners",self.cb_corners,qos)
+        self.create_subscription(PolygonStamped,"/rov_perception/apriltag/corners",self.cb_corners,qos)
 
         topics = dict(self.get_topic_names_and_types())
 
-        compressed_topic = "/corrected/left/image_raw/compressed"
-        raw_topic = "/corrected/left/image_raw"
+        compressed_topic = "/rov_perception/corrected/left/image_raw/compressed"
+        raw_topic = "/rov_perception/corrected/left/image_raw"
 
         if compressed_topic in topics:
             self.overlay_image_topic = compressed_topic

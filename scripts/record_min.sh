@@ -13,12 +13,12 @@ ros2 bag record \
     -o "${BAG_NAME}" \
     --max-cache-size 100000000 \
     --include-hidden-topics \
-    /apriltag/corners \
-    /detection1 \
-    /detection2 \
+    /rov_perception/apriltag/corners \
+    /rov_perception/detection1 \
+    /rov_perception/detection2 \
     /mavros/imu/data \
     /mavros/imu/data_raw \
-    /camera/accel/sample \
-    /camera/gyro/sample \
-    /camera/imu \
-    /corrected/left/image_raw/compressed
+    /rov_perception/camera/accel/sample \
+    /rov_perception/camera/gyro/sample \
+    /rov_perception/camera/imu \
+    /rov_perception/corrected/left/image_raw/compressed

@@ -26,23 +26,23 @@ class IBVSRCController(Node):
         imu_qos = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, durability=DurabilityPolicy.VOLATILE, history=HistoryPolicy.KEEP_LAST, depth=25)
         
         # ---------------- Subscribers ----------------
-        self.sub_corners = self.create_subscription(PolygonStamped, "/apriltag/corners", self.cb_corners, qos_profile_sensor_data)
-        self.sub_detection = self.create_subscription(AprilTagDetectionArray, "/detection1", self.cb_detection_left, qos_profile_sensor_data)
+        self.sub_corners = self.create_subscription(PolygonStamped, "/rov_perception/apriltag/corners", self.cb_corners, qos_profile_sensor_data)
+        self.sub_detection = self.create_subscription(AprilTagDetectionArray, "/rov_perception/detection1", self.cb_detection_left, qos_profile_sensor_data)
         self.fcu_att_sub = self.create_subscription(Imu, '/mavros/imu/data', self.cb_fcu_att, imu_qos)
         self.fcu_imu_sub = self.create_subscription(Imu, '/mavros/imu/data_raw', self.cb_fcu_imu, imu_qos)
-        self.slam_vel_sub = self.create_subscription(TwistStamped, "/orb_slam3/velocity", self.cb_slam_vel, qos_profile_sensor_data)
+        self.slam_vel_sub = self.create_subscription(TwistStamped, "/rov_perception/orb_slam3/velocity", self.cb_slam_vel, qos_profile_sensor_data)
 
         # ---------------- Publishers ----------------
         self.rc_override_pub = self.create_publisher(OverrideRCIn, "/mavros/rc/override", 10)
 
-        self.slam_vel_pub = self.create_publisher(TwistStamped, "/slam/velocity", 30)
-        self.nu_B_hat_pub = self.create_publisher(TwistStamped, "/ibvs/nu_B_hat", 30)
-        self.torque_pub   = self.create_publisher(WrenchStamped, "/ibvs/torque", 30)
+        self.slam_vel_pub = self.create_publisher(TwistStamped, "/rov_control/slam/velocity", 30)
+        self.nu_B_hat_pub = self.create_publisher(TwistStamped, "/rov_control/ibvs/nu_B_hat", 30)
+        self.torque_pub   = self.create_publisher(WrenchStamped, "/rov_control/ibvs/torque", 30)
 
-        self.ukf_data_pub = self.create_publisher(Float32MultiArray, "/ibvs/ukf/data", 30)
-        self.err_px_pub   = self.create_publisher(Float32MultiArray, "/ibvs/error/px", 30)
-        self.err_no_pub   = self.create_publisher(Float32MultiArray, "/ibvs/error/no", 30)
-        self.err_img_pub  = self.create_publisher(Float32MultiArray, "/ibvs/error/img", 30)
+        self.ukf_data_pub = self.create_publisher(Float32MultiArray, "/rov_control/ibvs/ukf/data", 30)
+        self.err_px_pub   = self.create_publisher(Float32MultiArray, "/rov_control/ibvs/error/px", 30)
+        self.err_no_pub   = self.create_publisher(Float32MultiArray, "/rov_control/ibvs/error/no", 30)
+        self.err_img_pub  = self.create_publisher(Float32MultiArray, "/rov_control/ibvs/error/img", 30)
 
         self.declare_state()
         self.current_pwm = [1500] * 18

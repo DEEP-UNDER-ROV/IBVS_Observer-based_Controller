@@ -10,7 +10,7 @@ def generate_launch_description():
         output='screen')
 
     realsense_rgb_launch = ExecuteProcess(
-        cmd=['ros2', 'launch', 'realsense2_camera', 'rs_launch.py', 'camera_namespace:=/'],
+        cmd=['ros2', 'launch', 'realsense2_camera', 'rs_launch.py', 'camera_namespace:=rov_perception'],
         output='screen')
 
     visualisation_launch = ExecuteProcess(
