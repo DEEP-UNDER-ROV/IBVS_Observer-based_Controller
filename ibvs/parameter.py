@@ -22,16 +22,16 @@ YAW_DES_DEG = 0
 TAG_SIZE = 0.2065
 PATCH = 2
 
-# --- Camera Matrix (Intrinsics)
-FX = 422.639
-FY = 424.172
-CX = 426.330
-CY = 240.828
+# --- Camera Matrix of the corrected images (same as rov_vision left_camera.yaml)
+FX = 430.793086
+FY = 430.793086
+CX = 414.830803
+CY = 244.104872
 
 # --- Distortion Coefficients (k1, k2, p1, p2, k3) ---
-DIST_COEFFS = [-0.0131761, 0.000339851, -0.00139667, 0.00330581, 0.0]
+DIST_COEFFS = [0.0, 0.0, 0.0, 0.0, 0.0]
 
-bline = 0.0963889490758516
+bline = 0.09638895
 
 # ROV Properties
 m = 29.0
