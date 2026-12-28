@@ -18,7 +18,7 @@ def generate_launch_description():
             '-s', 'mcap',
             '-o', bag_output_path,
             '--max-cache-size', '100000000',
-            '/camera/color/image_raw/compressed',
+            '/rov_perception/camera/color/image_raw/compressed',
         ], output='screen'
     )
 
