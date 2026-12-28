@@ -12,7 +12,7 @@ from sensor_msgs.msg import Image, CompressedImage, CameraInfo
 from mavros_msgs.msg import OverrideRCIn, RCOut
 from apriltag_msgs.msg import AprilTagDetectionArray
 
-from .parameter import *
+from ibvs.config import parameter as param
 
 
 class VideoStreamer(Node):
@@ -37,7 +37,7 @@ class VideoStreamer(Node):
         self.current_err = None
         self.last_poly = None
 
-        self.desired, R = self.compute_desired_corners_pixel(Z_DES=Z_DES, pitch_deg=PITCH_DES_DEG, yaw_deg=YAW_DES_DEG, roll_deg=ROLL_DES_DEG)
+        self.desired, R = self.compute_desired_corners_pixel(Z_DES=param.control.Z_DES, pitch_deg=param.control.PITCH_DES_DEG, yaw_deg=param.control.YAW_DES_DEG, roll_deg=param.control.ROLL_DES_DEG)
 
         # ---------------- Publishers ----------------
         # overlay image publishers (overlay -> ROS + compressed for QGC)
@@ -83,21 +83,21 @@ class VideoStreamer(Node):
             f"appsrc is-live=true block=true do-timestamp=true format=time ! "
             f"queue ! "
             f"videoconvert ! "
-            f"video/x-raw,width={stream_w},height={stream_h},format=I420 ! "
+            f"video/x-raw,width={param.com.STREAM_W},height={param.com.STREAM_H},format=I420 ! "
             f"x264enc tune=zerolatency "
             f"bitrate=2000 speed-preset=ultrafast "
             f"key-int-max=30 ! "
             f"rtph264pay config-interval=-1 pt=96 ! "
-            f"udpsink host={QGC_IP} port={QGC_PORT} sync=false async=false"
+            f"udpsink host={param.com.QGC_IP} port={param.com.QGC_PORT} sync=false async=false"
         )
 
         self.video_writer = cv2.VideoWriter(
-            gst_pipeline, cv2.CAP_GSTREAMER, 0, 30, (stream_w, stream_h),True)
+            gst_pipeline, cv2.CAP_GSTREAMER, 0, 30, (param.com.STREAM_W, param.com.STREAM_H),True)
 
         if not self.video_writer.isOpened():
             self.get_logger().error("GStreamer pipeline failed!")
 
-        self.get_logger().info(f"Streaming {mode.upper()} video to {QGC_IP}:{QGC_PORT}")
+        self.get_logger().info(f"Streaming {mode.upper()} video to {param.com.QGC_IP}:{param.com.QGC_PORT}")
 
         if mode == "overlay":
             self.configure_overlay_subscriptions()
@@ -285,7 +285,7 @@ class VideoStreamer(Node):
         
     # =========================================================
     def compute_desired_corners_pixel(self, Z_DES, pitch_deg=0.0, yaw_deg=0.0, roll_deg=0.0):
-        half = TAG_SIZE / 2.0
+        half = param.camera.TAG_SIZE / 2.0
 
         # Tag corners in tag frame (meters)
         corners = np.array([
@@ -328,8 +328,8 @@ class VideoStreamer(Node):
         y = corners[:, 1] / corners[:,2]
 
         # Convert to pixels
-        u = FX * x + CX
-        v = FY * y + CY
+        u = param.camera.FX * x + param.camera.CX
+        v = param.camera.FY * y + param.camera.CY
 
         desired_pixels = np.column_stack((u, v))
 
@@ -408,10 +408,10 @@ class VideoStreamer(Node):
     # =========================================================
     def resize_for_stream(self, frame):
         h, w = frame.shape[:2]
-        if (h, w) != (stream_h, stream_w):
+        if (h, w) != (param.com.STREAM_H, param.com.STREAM_W):
 
             frame = cv2.resize(frame,
-                (stream_w, stream_h),
+                (param.com.STREAM_W, param.com.STREAM_H),
                 interpolation=cv2.INTER_LINEAR)
 
         return frame

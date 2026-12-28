@@ -1,7 +1,7 @@
 import numpy as np
-from .parameter import *
+from ibvs.config import parameter as param
 
-class UKF_Estimator:
+class UKF_Estimator_FC:
     def __init__(self, shared, nx, feature_dim, N=4,
         matrix_3d=True,
         stereo_cam=None,
@@ -19,49 +19,33 @@ class UKF_Estimator:
         self.logger = logger
         self.shared = shared
         
-        self.geometry = IBVS_Geometry(N=self.N, matrix_3d=self.matrix_3d,)
-        # self.shared = Shared_State()
+        self.geometry = param.IBVS_Build(N=self.N, matrix_3d=self.matrix_3d,)
+        self.Minv = np.linalg.inv(param.rov.M)
 
-        self.T_bc_0 = self.geometry.T_bc_0
-        self.T_bc_1 = self.geometry.T_bc_1
-        self.Minv = np.linalg.inv(M)
-        
-        # Process and Measurement noise matrices (Initialize as needed)
-        # self.Q = np.eye(nx, dtype=np.float64) * 0.001
-        self.R_imu = np.diag([
-            0.08995449047568972**2 * 100,
-            0.08995449047568972**2 * 100,
-            0.08995449047568972**2 * 100,
-            (8.116825044985731e-05)**2 * 100,
-            (8.116825044985731e-05)**2 * 100,
-            (8.116825044985731e-05)**2 * 100
-            ])
         self.R_camera = np.eye(self.n_dim, dtype=np.float64) * 1e-4
+        self.R_imu = param.imu_param.R_IMU_FCU
 
-        self.sigma_u_px = float(0.334788)
-        self.sigma_v_px = float(0.363501)
-        self.sigma_Z = float(0.01)
+        self.sigma_u = param.camera.SIGMA_U_PX
+        self.sigma_v = param.camera.SIGMA_V_PX
+        self.sigma_Z = param.camera.SIGMA_Z
 
-        # Build R_camera for [u, v, Z] measurements.
         self.R_camera = np.zeros((self.n_dim, self.n_dim),dtype=np.float64)
         R_left = np.zeros((self.n_dim, self.n_dim), dtype=np.float64)
 
         if self.matrix_3d:
             for i in range(self.N):
                 idx = 3 * i
-                R_left[idx, idx] = self.sigma_u_px**2
-                R_left[idx + 1, idx + 1] = self.sigma_v_px**2
+                R_left[idx, idx] = self.sigma_u**2
+                R_left[idx + 1, idx + 1] = self.sigma_v**2
                 R_left[idx + 2, idx + 2] = self.sigma_Z**2
 
         else:
             for i in range(self.N):
                 idx = 2 * i
-                R_left[idx, idx] = self.sigma_u_px**2
-                R_left[idx + 1, idx + 1] = self.sigma_v_px**2
+                R_left[idx, idx] = self.sigma_u**2
+                R_left[idx + 1, idx + 1] = self.sigma_v**2
 
-        # Put each camera covariance into the stereo covariance
         self.R_camera[:self.n_dim, :self.n_dim] = R_left
-
 
         self.idx_s = slice(0, self.n_dim)
         self.idx_vB = slice(self.n_dim, self.n_dim + 3)
@@ -111,6 +95,7 @@ class UKF_Estimator:
         self.ukf_x = np.zeros((self.ukf_state,1))
         self.ukf_P = np.eye(self.ukf_state)*1e-3
         self.tau_hat = np.zeros((6,1))
+        self.L_sigma = np.zeros((6, 6))
 
     # =========================================================
     def _log_info(self, text):
@@ -209,7 +194,6 @@ class UKF_Estimator:
         
         self.ukf_P = P0
         self.shared.ukf_initialized = True
-        self._log_info("UKF initialized from stereo camera measurement.")
 
     # =========================================================
     def generate_sigma_points(self, x, P):
@@ -321,17 +305,17 @@ class UKF_Estimator:
         s_C, v_B, w_B, b_o, b_g, a_B, b_a = self.unpack_state(state)
 
         nu_B = np.concatenate([v_B, w_B])
-        nu_C = self.T_bc_0 @ nu_B
+        nu_C = self.geometry.T_bc_0 @ nu_B
 
         if self.matrix_3d:
-            L_sigma = self.geometry.build_interaction_matrix(s_C)
+            self.L_sigma = self.geometry.build_interaction_matrix(s_C)
         elif not self.matrix_3d :
-            L_sigma = self.geometry.build_interaction_matrix(s_C, last_distance)
+            self.L_sigma = self.geometry.build_interaction_matrix(s_C, last_distance)
 
         tau = self.tau_hat if tau is None else tau
         tau = np.asarray(tau, dtype=np.float64).reshape(6)
 
-        sC_next = s_C if self.shared.tag_lost else s_C + dt * (L_sigma @ nu_C).reshape(-1)
+        sC_next = s_C if self.shared.tag_lost else s_C + dt * (self.L_sigma @ nu_C).reshape(-1)
         
         if self.ukf_fossen:
             nu_dot_B = self.fossen_acceleration(nu_B, tau)

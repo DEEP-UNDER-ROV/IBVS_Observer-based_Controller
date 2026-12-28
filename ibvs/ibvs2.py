@@ -5,6 +5,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.qos import (QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy)
 import numpy as np
 import time
+from ibvs.config import parameter as param
 
 from apriltag_msgs.msg import AprilTagDetectionArray
 from geometry_msgs.msg import PolygonStamped, TwistStamped, WrenchStamped, PointStamped
@@ -14,10 +15,9 @@ from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import Imu
 from cv_bridge import CvBridge
 
-from .parameter import *
-
 from .control import IBVS_Controller
-from .estimator_pos import UKF_Estimator
+from .estimator_fc_cam import UKF_Estimator_FCAM
+from .estimator_fc import UKF_Estimator_FC
 
 class IBVSRCController(Node):
     def __init__(self):
@@ -52,7 +52,7 @@ class IBVSRCController(Node):
 
 
         # ---------- Desired Tag Configuration ----------
-        self.desired_pts, R = self.desired_corners(Z_DES=Z_DES, pitch_deg=PITCH_DES_DEG, yaw_deg=YAW_DES_DEG, roll_deg=ROLL_DES_DEG)
+        self.desired_pts, R = self.desired_corners(Z_DES=param.control.Z_DES, pitch_deg=param.control.PITCH_DES_DEG, yaw_deg=param.control.YAW_DES_DEG, roll_deg=param.control.ROLL_DES_DEG)
         self.desired_normal = R @ np.array([0.0, 0.0, 1.0])
 
         p0, p1 = self.desired_pts[3], self.desired_pts[2]
@@ -75,23 +75,35 @@ class IBVSRCController(Node):
         self.b_a_hat  = np.zeros((3,1))
         self.b_g_hat  = np.zeros((3,1))
 
-        self.shared = Shared_State()
-        self.geometry = IBVS_Geometry(N=self.N, matrix_3d=self.matrix_3d,)           
+        self.shared = param.Shared_State()
+        self.geometry = param.IBVS_Build(N=self.N, matrix_3d=self.matrix_3d,)           
 
-        self.estimator = UKF_Estimator(
-            shared      = self.shared,
-            nx          = self.ukf_state,
-            feature_dim = self.n_dim,
-            N           = self.N,
-            matrix_3d   = self.matrix_3d,
-            stereo_cam  = self.stereo_cam,
-            use_fossen  = self.ukf_fossen,
-            logger      = self.get_logger(),)
+        if self.use_icam:
+            self.estimator = UKF_Estimator_FCAM(
+                shared      = self.shared,
+                nx          = self.ukf_state,
+                feature_dim = self.n_dim,
+                N           = self.N,
+                matrix_3d   = self.matrix_3d,
+                stereo_cam  = self.use_stereo,
+                use_fossen  = self.use_fossen,
+                logger      = self.get_logger(),)
+        else:
+            self.estimator = UKF_Estimator_FC(
+                shared      = self.shared,
+                nx          = self.ukf_state,
+                feature_dim = self.n_dim,
+                N           = self.N,
+                matrix_3d   = self.matrix_3d,
+                stereo_cam  = self.use_stereo,
+                use_fossen  = self.use_fossen,
+                logger      = self.get_logger(),)            
 
         self.controller = IBVS_Controller(
-            shared    = self.shared, N=self.N,
+            shared    = self.shared, 
+            N         = self.N,
             matrix_3d = self.matrix_3d, 
-            use_dls   = self.control_dls, 
+            use_dls   = self.use_dls, 
             use_smc   = self.use_smc,)
 
     def stamp_to_sec(self, stamp):
@@ -102,19 +114,25 @@ class IBVSRCController(Node):
 
     def declare_state(self):
         # ---------------------- System Flags ----------------------
-        self.declare_parameter('matrix_3d', True)
-        self.declare_parameter('control_dls', True)
-        self.declare_parameter('stereo_cam', False)
+        self.declare_parameter('matrix_3d',  True)
+        self.declare_parameter('use_icam',   True)
+        self.declare_parameter('use_dls',    True)
+        self.declare_parameter('use_stereo', False)
         self.declare_parameter('use_fossen', False)
-        self.declare_parameter('use_smc', False)
-        self.declare_parameter('use_logging', False)
+        self.declare_parameter('use_smc',    False)
 
-        self.matrix_3d    = self.get_parameter('matrix_3d').value
-        self.control_dls  = self.get_parameter('control_dls').value
-        self.stereo_cam   = self.get_parameter('stereo_cam').value
-        self.ukf_fossen   = self.get_parameter('use_fossen').value
-        self.use_smc      = self.get_parameter('use_smc').value
-        self.use_logging  = self.get_parameter('use_logging').value
+        # self.matrix_3d    = self.get_parameter('matrix_3d').value
+        # self.use_dls  = self.get_parameter('use_dls').value
+        # self.use_stereo   = self.get_parameter('use_stereo').value
+        # self.use_fossen   = self.get_parameter('use_fossen').value
+        # self.use_smc      = self.get_parameter('use_smc').value
+
+        self.matrix_3d: bool  = bool(self.get_parameter('matrix_3d').value)
+        self.use_icam: bool   = bool(self.get_parameter('use_icam').value)
+        self.use_dls: bool    = bool(self.get_parameter('use_dls').value)
+        self.use_stereo: bool = bool(self.get_parameter('use_stereo').value)
+        self.use_fossen: bool = bool(self.get_parameter('use_fossen').value)
+        self.use_smc: bool    = bool(self.get_parameter('use_smc').value)
 
         self.use_camera_ukf = True
         self.tag_was_initialized = False
@@ -146,6 +164,7 @@ class IBVSRCController(Node):
         self.create_timer(1.0/25.0, self.publish_rc)
 
         # ------------------------- Variables ------------------------
+        self.R_NB_latest = None
         self.detected_uv_left = None
         self.latest_distance_mean = None
         self.e_norm_left = None
@@ -154,10 +173,11 @@ class IBVSRCController(Node):
 
         self.get_logger().info(
             f"IBVS {'3D' if self.matrix_3d else '2D'} matrix framework "
-            f"Control using {'SMC' if self.use_smc else 'PD'}"
-            f" with {'DLS' if self.control_dls else 'Non-DLS'} "
-            f"of {'Stereo' if self.stereo_cam else 'non-stereo'} cam "
-            f"with FCU-CAM UKF using {'Fossen' if self.ukf_fossen else 'IMU'} model.")
+            f"Control using {'SMC' if self.use_smc else 'PD'} "
+            f"with {'DLS' if self.use_dls else 'Non-DLS'} "
+            f"of {'Stereo' if self.use_stereo else 'non-stereo'} cam "
+            f"with {'FCU-CAM' if self.use_icam else 'FCU'} UKF "
+            f"using {'Fossen' if self.use_fossen else 'IMU'} model.")
 
     # =========================================================
     def reset_state(self):
@@ -172,17 +192,26 @@ class IBVSRCController(Node):
 
     # =========================================================
     def update_estimator(self):
-        self.s_hat    = self.estimator.ukf_x[self.estimator.idx_s].copy()
-        self.qN_hat   = self.estimator.ukf_x[self.estimator.idx_qN].copy()
-        self.pN_hat   = self.estimator.ukf_x[self.estimator.idx_pN].copy()
-        self.vB_hat   = self.estimator.ukf_x[self.estimator.idx_vB].copy()
-        self.wB_hat   = self.estimator.ukf_x[self.estimator.idx_wB].copy()
-        self.bo_hat   = self.estimator.ukf_x[self.estimator.idx_bo].copy()
-        self.bg_F_hat = self.estimator.ukf_x[self.estimator.idx_bg_F].copy()
-        self.aB_hat   = self.estimator.ukf_x[self.estimator.idx_aB].copy()
-        self.ba_F_hat = self.estimator.ukf_x[self.estimator.idx_ba_F].copy()
-        self.bg_C_hat = self.estimator.ukf_x[self.estimator.idx_bg_C].copy()
-        self.ba_C_hat = self.estimator.ukf_x[self.estimator.idx_ba_C].copy()
+        if self.use_icam:
+            self.s_hat    = self.estimator.ukf_x[self.estimator.idx_s].copy()
+            self.qN_hat   = self.estimator.ukf_x[self.estimator.idx_qN].copy()
+            self.pN_hat   = self.estimator.ukf_x[self.estimator.idx_pN].copy()
+            self.vB_hat   = self.estimator.ukf_x[self.estimator.idx_vB].copy()
+            self.wB_hat   = self.estimator.ukf_x[self.estimator.idx_wB].copy()
+            self.bo_hat   = self.estimator.ukf_x[self.estimator.idx_bo].copy()
+            self.bg_F_hat = self.estimator.ukf_x[self.estimator.idx_bg_F].copy()
+            self.aB_hat   = self.estimator.ukf_x[self.estimator.idx_aB].copy()
+            self.ba_F_hat = self.estimator.ukf_x[self.estimator.idx_ba_F].copy()
+            self.bg_C_hat = self.estimator.ukf_x[self.estimator.idx_bg_C].copy()
+            self.ba_C_hat = self.estimator.ukf_x[self.estimator.idx_ba_C].copy()
+        else :
+            self.s_hat  = self.estimator.ukf_x[self.estimator.idx_s].copy()
+            self.vB_hat = self.estimator.ukf_x[self.estimator.idx_vB].copy()
+            self.wB_hat = self.estimator.ukf_x[self.estimator.idx_wB].copy()
+            self.bo_hat = self.estimator.ukf_x[self.estimator.idx_bo].copy()
+            self.bg_hat = self.estimator.ukf_x[self.estimator.idx_bg].copy()
+            self.aB_hat = self.estimator.ukf_x[self.estimator.idx_aB].copy()
+            self.ba_hat = self.estimator.ukf_x[self.estimator.idx_ba].copy()            
         
         self.nu_B_hat = np.concatenate([self.vB_hat, self.wB_hat]).reshape(6, 1)
         self.nu_C_hat = self.geometry.T_bc_0 @ self.nu_B_hat
@@ -238,7 +267,7 @@ class IBVSRCController(Node):
 
         last_distance = self.shared.last_distance
         if last_distance is None:
-            last_distance = getattr(self, 'prev_valid_distance', Z_DES)
+            last_distance = getattr(self, 'prev_valid_distance', param.control.Z_DES)
         else:
             self.prev_valid_distance = last_distance
 
@@ -297,21 +326,20 @@ class IBVSRCController(Node):
 
     # =========================================================
     def cb_camera_imu(self, msg):
+        if not self.use_icam:
+            return
+        
         t = self.get_node_time_sec()
         if not self.shared.ukf_initialized:
             return
 
         self.last_cam_imu_stamp = self.check_sensor_frequency(
-            msg, "Camera IMU",
-            self.last_cam_imu_stamp,
-            expected_hz=190.0
-        )
+            msg, "Camera IMU", self.last_cam_imu_stamp,
+            expected_hz=190.0)
 
         self.last_cam_imu_rx = self.check_callback_frequency(
-            "Camera IMU",
-            self.last_cam_imu_rx,
-            expected_hz=190.0
-        )
+            "Camera IMU", self.last_cam_imu_rx,
+            expected_hz=190.0)
 
         accel_cam = np.array([msg.linear_acceleration.x, 
                               msg.linear_acceleration.y, 
@@ -324,7 +352,7 @@ class IBVSRCController(Node):
             self.get_logger().warn("Invalid camera IMU sample.")
             return
 
-        R_BI = T_BI[:3, :3]
+        R_BI = param.tf_frame.T_BI[:3, :3]
         
         accel_cam_B, gyro_cam_B = self.imu_R_to_B(R_BI, accel_cam, gyro_cam)
         z_cam_imu = np.concatenate([accel_cam_B, gyro_cam_B])
@@ -338,8 +366,7 @@ class IBVSRCController(Node):
         self.update_estimator()
         self.publish_position(self.pos_hat_pub, "odom", msg.header.stamp, self.pN_hat)
         self.publish_twist(self.nu_B_hat_pub, "nu_B_hat", msg.header.stamp, self.vB_hat, self.wB_hat)
-        if self.use_logging:
-            self.ukf_logging(source="cam_imu", innovation=ICam_innovation, K=K_ICam, z=z_cam_imu)
+        self.ukf_logging(source="cam_imu", innovation=ICam_innovation, K=K_ICam, z=z_cam_imu)
 
         control_now = time.monotonic()
         if self.last_control_wall_time is None:
@@ -357,16 +384,12 @@ class IBVSRCController(Node):
             return       
 
         self.last_fcu_imu_stamp = self.check_sensor_frequency(
-            msg, "FCU IMU",
-            self.last_fcu_imu_stamp,
-            expected_hz=90.0
-        )
+            msg, "FCU IMU", self.last_fcu_imu_stamp,
+            expected_hz=90.0)
 
         self.last_fcu_imu_rx = self.check_callback_frequency(
-            "FCU IMU",
-            self.last_fcu_imu_rx,
-            expected_hz=90.0
-        )
+            "FCU IMU", self.last_fcu_imu_rx,
+            expected_hz=90.0)
 
         accel_fcu = np.array([msg.linear_acceleration.x, 
                               msg.linear_acceleration.y, 
@@ -379,7 +402,8 @@ class IBVSRCController(Node):
             self.get_logger().warn("Invalid FCU IMU sample.")
             return
 
-        R_BF = T_BF[:3, :3]
+        R_NB = self.R_NB_latest.copy()
+        R_BF = param.tf_frame.T_BF[:3, :3]
 
         accel_fcu_B, gyro_fcu_B = self.imu_R_to_B(R_BF, accel_fcu, gyro_fcu)
         z_fcu_imu = np.concatenate([accel_fcu_B, gyro_fcu_B])
@@ -388,51 +412,54 @@ class IBVSRCController(Node):
             return
 
         sigma_fcu = self.current_sigma_pred
-        self.estimator.ukf_x, self.estimator.ukf_P, fcu_innovation, S_fcu, K_fcu, _ = self.estimator.ukf_update_imu_fcu(self.estimator.ukf_x, self.estimator.ukf_P, sigma_fcu, z_fcu_imu)
+        self.estimator.ukf_x, self.estimator.ukf_P, fcu_innovation, S_fcu, K_fcu, _ = self.estimator.ukf_update_imu_fcu(self.estimator.ukf_x, self.estimator.ukf_P, sigma_fcu, z_fcu_imu, R_NB)
 
         self.update_estimator()
-        if self.use_logging:
-            self.ukf_logging(source="fcu_imu", innovation=fcu_innovation, K=K_fcu, z=z_fcu_imu)
+        self.ukf_logging(source="fcu_imu", innovation=fcu_innovation, K=K_fcu, z=z_fcu_imu)
 
     # =========================================================
     def cb_fcu_att(self, msg):
-        t = self.get_node_time_sec()
+        if self.use_icam:
+            t = self.get_node_time_sec()
+            q_fcu = np.array([
+                msg.orientation.x,
+                msg.orientation.y,
+                msg.orientation.z,
+                msg.orientation.w], dtype=np.float64)
 
-        q_fcu = np.array([
-            msg.orientation.x,
-            msg.orientation.y,
-            msg.orientation.z,
-            msg.orientation.w
-        ], dtype=np.float64)
+            q_fcu = self.estimator.quaternion._normalize_quaternion(q_fcu)
 
-        q_fcu = self.estimator._normalize_quaternion(q_fcu)
+            if not np.isfinite(q_fcu).all():
+                self.get_logger().warn("Invalid FCU quaternion received; ignoring.")
+                return
 
-        if not np.isfinite(q_fcu).all():
-            self.get_logger().warn("Invalid FCU quaternion received; ignoring.")
-            return
+            R_EF = self.quaternion_to_rotation(q_fcu)
+            R_BF = param.tf_frame.T_BF[:3, :3]
+            R_NB = param.tf_frame.R_NE @ R_EF @ R_BF.T
 
-        R_EF = self.quaternion_to_rotation(q_fcu)
-        R_BF = T_BF[:3, :3]
-        R_NB = R_NE @ R_EF @ R_BF.T
+            q_NB = self.estimator.quaternion._rotmat_to_quat(R_NB)
 
-        q_NB = self.estimator._rotmat_to_quat(R_NB)
+            self.R_NB_latest = R_NB
+            self.q_fcu_latest = q_NB
+            self.attitude_time = t
 
-        self.R_NB_latest = R_NB
-        self.q_fcu_latest = q_NB
-        self.attitude_time = t
+            if not self.shared.ukf_initialized:
+                return
 
-        if not self.shared.ukf_initialized:
-            return
+            if not self.predict_to_time(t):
+                return
 
-        if not self.predict_to_time(t):
-            return
-
-        sigma_q = self.current_sigma_pred        
-        self.estimator.ukf_x, self.estimator.ukf_P, q_innov, S_q, K_q, _ = self.estimator.ukf_update_attitude_fcu(self.estimator.ukf_x, self.estimator.ukf_P, sigma_q, q_NB)
-        self.update_estimator()
-        if self.use_logging:
+            sigma_q = self.current_sigma_pred        
+            self.estimator.ukf_x, self.estimator.ukf_P, q_innov, S_q, K_q, _ = self.estimator.ukf_update_attitude_fcu(self.estimator.ukf_x, self.estimator.ukf_P, sigma_q, q_NB)
+            self.update_estimator()
             self.ukf_logging(source="fcu_q", innovation=q_innov, K=K_q, z=self.q_fcu_latest)
 
+        else :
+            R_EF = self.quaternion_to_rotation(msg.orientation)        
+            R_BF = param.tf_frame.T_BF[:3, :3]
+
+            self.R_NB_latest = param.tf_frame.R_NE @ R_EF @ R_BF.T 
+            self.attitude_time = self.stamp_to_sec(msg.header.stamp)
     # =========================================================
     def cb_corners(self, msg):
         if self.detected_uv_left is None or len(msg.polygon.points) != self.N:
@@ -464,8 +491,12 @@ class IBVSRCController(Node):
         self.publish_error(e_pixel_left, e_norm_left, e_pixel_img)
 
         if not self.shared.ukf_initialized:
-            q_N0 = getattr(self, "q_fcu_latest", None)
-            self.estimator.initialize_ukf_from_camera(measurement_left, q_N0)
+            if self.use_icam :
+                q_N0 = getattr(self, "q_fcu_latest", None)
+                self.estimator.initialize_ukf_from_camera(measurement_left, q_N0)
+            else :
+                self.estimator.initialize_ukf_from_camera(measurement_left)
+
             self.shared.ukf_initialized = True
             self.tag_was_initialized = True
             self.shared.camera_measurement_valid = True
@@ -475,8 +506,12 @@ class IBVSRCController(Node):
         if tag_reacquired:
             self.get_logger().warn("AprilTag REACQUIRED -> resetting UKF/controller state.")
             self.reset_state()
-            q_N0 = getattr(self, "q_fcu_latest", None)
-            self.estimator.initialize_ukf_from_camera(measurement_left, q_N0)
+            if self.use_icam :
+                q_N0 = getattr(self, "q_fcu_latest", None)
+                self.estimator.initialize_ukf_from_camera(measurement_left, q_N0)
+            else :
+                self.estimator.initialize_ukf_from_camera(measurement_left)
+
             self.shared.ukf_initialized = True
             self.shared.camera_measurement_valid = True
             self.shared.tag_lost = False
@@ -490,8 +525,7 @@ class IBVSRCController(Node):
         self.estimator.ukf_x, self.estimator.ukf_P, cam_innovation, S_cam, K_cam, z_cam_mean = self.estimator.ukf_update_camera(self.estimator.ukf_x, self.estimator.ukf_P, sigma_camera, z_cam)
 
         self.update_estimator()
-        if self.use_logging:
-            self.ukf_logging(source="camera", innovation=cam_innovation, K=K_cam, z=z_cam)
+        self.ukf_logging(source="camera", innovation=cam_innovation, K=K_cam, z=z_cam)
 
         self.latest_distance_mean = distance_mean
         self.e_norm_left = e_norm_left.copy()
@@ -531,7 +565,7 @@ class IBVSRCController(Node):
 
     # =========================================================
     def desired_corners(self, Z_DES, pitch_deg=0.0, yaw_deg=0.0, roll_deg=0.0):
-        half = TAG_SIZE / 2.0
+        half = param.camera.TAG_SIZE / 2.0
 
         corners = np.array([
             [-half,  half, 0],
@@ -564,8 +598,8 @@ class IBVSRCController(Node):
         y = corners[:, 1] / corners[:,2]
 
         # Convert to pixels
-        u = FX * x + CX
-        v = FY * y + CY
+        u = param.camera.FX * x + param.camera.CX
+        v = param.camera.FY * y + param.camera.CY
 
         desired_pixels = np.column_stack((u, v))
         return desired_pixels, R
@@ -608,8 +642,8 @@ class IBVSRCController(Node):
 
     # =========================================================   
     def pixel_to_norm(self, u, v):
-        x = (u - CX)/FX
-        y = (v - CY)/FY
+        x = (u - param.camera.CX)/ param.camera.FX
+        y = (v - param.camera.CY)/ param.camera.FY
 
         return x, y
     
@@ -637,8 +671,8 @@ class IBVSRCController(Node):
 
             if self.matrix_3d:
                 measurement_left.extend([u_l, v_l, Z])
-                e_pixel_left.extend([u_l - ud_l, v_l - vd_l, Z - Z_DES])
-                e_norm_left.extend([x_l - xd_l, y_l - yd_l, Z - Z_DES])
+                e_pixel_left.extend([u_l - ud_l, v_l - vd_l, Z - param.control.Z_DES])
+                e_norm_left.extend([x_l - xd_l, y_l - yd_l, Z - param.control.Z_DES])
 
             elif not self.matrix_3d:
                 measurement_left.extend([u_l, v_l])
