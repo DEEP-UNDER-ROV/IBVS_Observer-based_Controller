@@ -23,9 +23,9 @@ The system estimates target pose directly from image features and generates PWM 
 * [Mavlink MAVROS](https://github.com/mavlink/mavros/blob/ros2/docs/installation.md)
 * [RealSense library](https://github.com/realsenseai/librealsense/blob/master/doc/installation.md)
 * [RealSense-ROS](https://github.com/realsenseai/realsense-ros?tab=readme-ov-file)
-* Python 3.10+
+* Python 3.11+
 * OpenCV
-* QGround Control
+* [QGround Control v5.0.8](https://github.com/mavlink/qgroundcontrol/releases/tag/v5.0.8)
 * [DU Perception Library](https://github.com/DEEP-UNDER-ROV/DU_Perception_Apriltag_Triangulate)
 
 ---
@@ -70,11 +70,12 @@ ros2 launch ibvs ibvs
 ```
 
 The IBVS node have several parameters to be configured:
-* matrix_3d    -> Configure the interaction matrix to use 3D or 2D matrix
-* matrix_delta -> Configure using depth or delta variable to represent the distance to tag
-* control_dls  -> Configure the IBVS control interaction matrix computation
-* stereo_cam   -> Configure to use both left and right IR cam (Stereo-IBVS)
-* ukf_fossen   -> Configure the UKF model to use Fossen dynamics instead of IMU model
+* matrix_3d  -> Stereo-triangulation of SE-IBVS or clasic-IBVS
+* use_icam   -> Use FCU-CAM IMU or standalone FCU IMU to estimate ROV state
+* use_dls    -> Configure the interaction matrix inverse using DLS or pinv
+* use_stereo -> Configure to use both left and right IR cam (Stereo-IBVS)
+* use_fossen -> Switch the ROV model prediction update using Fossen or IMU
+* use_smc    -> Switch between SMC or PID control law
 
 To run the respective parameters use
 ```bash
@@ -109,15 +110,15 @@ IBVS dataset to run the example are stored in [GDrive](https://drive.google.com/
 
 ## Published Topics
 
-| Topic                 | Description                       |
-| --------------------- | --------------------------------- |
-| `/apriltag/corners`   | AprilTag position corner features |
-| `/detection1`         | Left IR camera pixel detection    |
-| `/detection2`         | Right IR ccamera pixel detection  |
-| `/ibvs/error/px`      | Pixel image feature error         |
-| `/ibvs/error/no`      | Normalize image feature error     |
-| `/ibvs/nu_B_hat`      | Estimated body velocity           |
-| `/ibvs/pos_hat`       | Estimated position in FLU frame   |
-| `/ibvs/ukf/data`      | UKF data debug                    |
-| `/mavros/rc/override` | RC override commands              |
-| `/camera/overlay`     | GCS Stream Visualizaiton          |
+| Topic                              | Description                                     |
+| ---------------------------------- | ----------------------------------------------- |
+| `/rov_perception/apriltag/corners` | AprilTag position corner features in world      |
+| `/rov_perception/detection1`       | Left IR camera corner detection in image plane  |
+| `/rov_perception/detection2`       | Right IR camera corner detection in image plane |
+| `/rov_control/ibvs/error/px`       | Pixel image feature error                       |
+| `/rov_control/ibvs/error/no`       | Normalize image feature error                   |
+| `/rov_control/ibvs/nu_B_hat`       | Estimated ROV Body velocity                     |
+| `/rov_control/ibvs/pos_hat`        | Estimated position in FLU frame                 |
+| `/rov_control/ibvs/ukf/data`       | UKF data debug                                  |
+| `/mavros/rc/override`              | RC input override commands                      |
+| `/rov_control/camera/overlay`      | GCS Stream Visualizaiton                        |
