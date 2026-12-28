@@ -27,9 +27,8 @@ setup(
     entry_points={
         'console_scripts': [
             'visualize = ibvs.visualisation:main',
-            'ibvs1 = ibvs.ibvs1:main',
-            'ibvs2 = ibvs.ibvs2:main',
-            'rc_trim = ibvs.rc_trim:main',
+            'ibvs = ibvs.ibvs:main',
+            'rc_conf = ibvs.rc_conf:main',
         ],
     },
 )
