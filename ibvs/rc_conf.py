@@ -68,7 +68,7 @@ class RC_Configure(Node):
 
 def main():
     rclpy.init()
-    node = RCTrimNode()
+    node = RC_Configure()
 
     try:
         rclpy.spin(node)
